@@ -1,0 +1,115 @@
+name: Build Module LLM Ubuntu 22.04 Image
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: module-llm-ubuntu22-04-image
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Module LLM Ubuntu 22.04 image
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          # The script converts the sparse rootfs to a raw image (about 28 GB)
+          # before mounting it. Free as much space as possible.
+          sudo rm -rf \
+            /usr/local/lib/android \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /usr/local/.ghcup \
+            /opt/hostedtoolcache \
+            /usr/local/share/boost
+          sudo docker image prune --all --force || true
+          sudo apt-get clean
+          df -h /
+
+      - name: Restore Buildroot build cache
+        # Same path/key as build-module-llm-buildroot-image.yml. The Buildroot
+        # script called by the Ubuntu script then only redoes the post-image
+        # steps instead of rebuilding kernel/U-Boot/rootfs from scratch.
+        uses: actions/cache@v4
+        with:
+          path: |
+            tools/build_Module_LLM_buildroot
+            board/m5stack/module_LLM/image_support/opt.tar.gz
+          key: module-llm-buildroot-v1-${{ runner.os }}-${{ hashFiles('Config.in', 'external.desc', 'external.mk', 'configs/**', 'board/**', 'boot/**', 'linux/**', 'package/**', 'provides/**', 'toolchain/**', 'tools/bin/**', 'tools/creat_Module_LLM_buildroot_image.sh') }}
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            debianutils sed make binutils build-essential gcc g++ bash patch \
+            gzip bzip2 perl tar cpio unzip rsync file bc git cmake p7zip-full \
+            python3 python3-pip expect libssl-dev qemu-user-static wget zip \
+            xz-utils bison flex gawk which diffutils findutils libncurses-dev \
+            android-sdk-libsparse-utils binfmt-support
+          sudo apt-get clean
+
+      - name: Enable arm64 binfmt emulation
+        # The script runs the arm64 Ubuntu apt/dpkg inside a chroot through
+        # qemu-user-static.
+        run: |
+          if ! mountpoint -q /proc/sys/fs/binfmt_misc; then
+            sudo modprobe binfmt_misc || true
+            sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc || true
+          fi
+          sudo update-binfmts --enable qemu-aarch64 || true
+          if [ ! -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then
+            echo "::error::qemu-aarch64 binfmt_misc handler is not registered"
+            ls -la /proc/sys/fs/binfmt_misc || true
+            exit 1
+          fi
+          cat /proc/sys/fs/binfmt_misc/qemu-aarch64
+          grep -q '^enabled' /proc/sys/fs/binfmt_misc/qemu-aarch64
+
+      - name: Build Ubuntu 22.04 image
+        # The script expects to run from tools/: it invokes
+        # ./creat_Module_LLM_buildroot_image.sh and uses ../overlay_ubuntu22_04.
+        working-directory: tools
+        run: bash ./creat_Module_LLM_ubuntu22_04_image.sh
+
+      - name: Generate image checksum
+        working-directory: tools/build_Module_LLM_ubuntu22_04
+        run: |
+          image="$(find . -maxdepth 1 -name 'M5_LLM_ubuntu22.04_*.axp' -printf '%f\n' | head -n 1)"
+          if [ -z "$image" ]; then
+            echo "::error::Ubuntu image not found"
+            exit 1
+          fi
+          sha256sum "$image" > "$image.sha256"
+          cat "$image.sha256"
+          ls -lh "$image"
+
+      - name: Upload image to artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ModuleLLM-Ubuntu2204-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            tools/build_Module_LLM_ubuntu22_04/M5_LLM_ubuntu22.04_*.axp
+            tools/build_Module_LLM_ubuntu22_04/M5_LLM_ubuntu22.04_*.axp.sha256
+          if-no-files-found: error
+          retention-days: 30
+          # .axp is already a zip archive, so do not compress it twice.
+          compression-level: 0
+
+      - name: Trim Buildroot tree before cache save
+        # Keep the cached Buildroot build tree small; post-image will recreate
+        # these files on the next make run.
+        run: |
+          rm -rf tools/build_Module_LLM_buildroot/buildroot/output/axera-image
+          rm -f tools/build_Module_LLM_buildroot/buildroot/output/images/rootfs_sparse.ext4
+          rm -f tools/build_Module_LLM_buildroot/buildroot/output/M5_LLM_buildroot_*.axp
+          rm -f tools/build_Module_LLM_buildroot/buildroot/output/M5_LLM_buildroot_*.axp.sha256
