@@ -28,9 +28,31 @@ sudo cp --preserve=mode,timestamps -rf ../overlay_ubuntu22_04/* rootfs/
 sudo chroot ubuntu-base-22.04.5-base-arm64/ /bin/bash -c 'echo "root:root" | chpasswd'
 
 [ -f 'rootfs/etc/apt/sources.list.bak' ] || sudo cp rootfs/etc/apt/sources.list rootfs/etc/apt/sources.list.bak -a
-sudo rm rootfs/etc/apt/sources.list && sudo touch rootfs/etc/apt/sources.list
+if [ -f '../local_deb_package/install.sh' ]; then
+    # Offline build with the bundled deb archive.
+    sudo rm rootfs/etc/apt/sources.list && sudo touch rootfs/etc/apt/sources.list
+    sudo echo "deb [trusted=yes] file:/var/deb-archives ./" > rootfs/etc/apt/sources.list.d/local-repo.list
+else
+    # No local deb archive (e.g. CI): keep the Ubuntu ports mirror from the
+    # base image and give the arm64 chroot a working resolver for apt.
+    sudo cp rootfs/etc/resolv.conf rootfs/etc/resolv.conf.bak
+    sudo cp /etc/resolv.conf rootfs/etc/resolv.conf
+fi
 
-sudo echo "deb [trusted=yes] file:/var/deb-archives ./" > rootfs/etc/apt/sources.list.d/local-repo.list
+# The ubuntu-base tarball has an empty /dev. apt-key and package maintainer
+# scripts (e.g. `command -v gpgv >/dev/null`) need basic device nodes or they
+# fail inside the chroot, so create them for the install and remove them again.
+CHROOT_DEV_CREATED=0
+if [ ! -e rootfs/dev/null ]; then
+    CHROOT_DEV_CREATED=1
+    sudo mknod -m 666 rootfs/dev/null c 1 3
+    sudo mknod -m 666 rootfs/dev/zero c 1 5
+    sudo mknod -m 666 rootfs/dev/full c 1 7
+    sudo mknod -m 666 rootfs/dev/random c 1 8
+    sudo mknod -m 666 rootfs/dev/urandom c 1 9
+    sudo mknod -m 666 rootfs/dev/tty c 5 0
+    sudo mknod -m 666 rootfs/dev/console c 5 1
+fi
 
 
 # sudo chroot rootfs/ /bin/bash -c 'apt update ; echo "tzdata tzdata/Areas select Asia" | debconf-set-selections ; echo "tzdata tzdata/Zones/Asia select Shanghai" | debconf-set-selections ; DEBIAN_FRONTEND=noninteractive apt install vim net-tools network-manager i2c-tools lrzsz kmod iputils-ping openssh-server ifplugd whiptail -y --option=Dpkg::Options::="--force-confnew"'
@@ -53,9 +75,17 @@ EOF
 
 
 sudo chroot rootfs/ /bin/bash /var/install.sh
+if [ ! -x rootfs/usr/sbin/sshd ] || [ ! -x rootfs/usr/sbin/NetworkManager ]; then
+    echo "Ubuntu chroot package installation failed" >&2
+    exit 1
+fi
 [ -f "rootfs/var/deb-archives/install.sh" ] && sudo rm -rf rootfs/var/deb-archives
 [ -f "rootfs/var/pip-archives/install.sh" ] && sudo rm -rf rootfs/var/pip-archives
 sudo rm rootfs/var/install.sh
+if [ "$CHROOT_DEV_CREATED" = "1" ]; then
+    sudo rm -f rootfs/dev/null rootfs/dev/zero rootfs/dev/full rootfs/dev/random \
+        rootfs/dev/urandom rootfs/dev/tty rootfs/dev/console
+fi
 sudo cp ../../board/m5stack/overlay/usr/* rootfs/usr/ -a
 sudo cp ../../board/m5stack/module_LLM/overlay/usr/* rootfs/usr/ -a
 sudo cp --preserve=mode,timestamps -rf ../overlay_ubuntu22_04/* rootfs/
@@ -97,8 +127,11 @@ sync
 
 
 sudo sed -i 's/#PermitRootLogin prohibit-password/PermitRootLogin yes/g' rootfs/etc/ssh/sshd_config
-sudo rm rootfs/etc/apt/sources.list.d/local-repo.list
+sudo rm -f rootfs/etc/apt/sources.list.d/local-repo.list
 sudo cp rootfs/etc/apt/sources.list.bak rootfs/etc/apt/sources.list
+if [ -f 'rootfs/etc/resolv.conf.bak' ]; then
+    sudo mv rootfs/etc/resolv.conf.bak rootfs/etc/resolv.conf
+fi
 sudo rm rootfs/var/deb-archives -rf
 # sudo rm rootfs/etc/modprobe.d/blacklist* -rf
 
@@ -139,5 +172,3 @@ sudo rm rootfs ubuntu-base-22.04.5-base-arm64 -rf
 
 popd
 echo "$image_name creat success!"
-
-

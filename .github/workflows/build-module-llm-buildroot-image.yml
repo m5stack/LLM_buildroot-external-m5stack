@@ -65,8 +65,8 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
             debianutils sed make binutils build-essential gcc g++ bash patch \
             gzip bzip2 perl tar cpio unzip rsync file bc git cmake p7zip-full \
-            python3 python3-pip expect libssl-dev qemu-user-static wget zip \
-            xz-utils bison flex gawk which diffutils findutils libncurses-dev \
+            python3 python3-pip expect libssl-dev libpcre3 qemu-user-static wget zip \
+            xz-utils bison flex gawk diffutils findutils libncurses-dev \
             android-sdk-libsparse-utils binfmt-support
           sudo apt-get clean
 
