@@ -36,6 +36,18 @@ jobs:
           sudo apt-get clean
           df -h /
 
+      - name: Compute Buildroot cache key
+        # hashFiles() follows symlinks and aborts with ELOOP when the tree
+        # contains a self-referencing link, so hash the tracked git tree
+        # instead. Runtime downloads such as opt.tar.gz are not part of it.
+        id: cache_key
+        run: |
+          hash="$(git ls-files -s -- \
+            Config.in external.desc external.mk configs board boot linux \
+            package provides toolchain tools/bin \
+            tools/creat_Module_LLM_buildroot_image.sh | sha256sum | cut -d' ' -f1)"
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+
       - name: Restore Buildroot build cache
         # Same path/key as build-module-llm-buildroot-image.yml. The Buildroot
         # script called by the Ubuntu script then only redoes the post-image
@@ -45,7 +57,7 @@ jobs:
           path: |
             tools/build_Module_LLM_buildroot
             board/m5stack/module_LLM/image_support/opt.tar.gz
-          key: module-llm-buildroot-v1-${{ runner.os }}-${{ hashFiles('Config.in', 'external.desc', 'external.mk', 'configs/**', 'board/**', 'boot/**', 'linux/**', 'package/**', 'provides/**', 'toolchain/**', 'tools/bin/**', 'tools/creat_Module_LLM_buildroot_image.sh') }}
+          key: module-llm-buildroot-v2-${{ runner.os }}-${{ steps.cache_key.outputs.hash }}
 
       - name: Install host dependencies
         run: |
