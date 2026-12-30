@@ -6,6 +6,12 @@
 
 # LINUX_ARCH_PATH = $(LINUX_DIR)/build/linux-4.19.125/arch/arm64
 
+define MY_LINUX_FIX_SOURCE_TARBALL
+	$(BR2_EXTERNAL_M5STACK_PATH)/board/m5stack/module_LLM/fix_source_wrapper.sh \
+		$(LINUX_DIR)/makefile linux
+endef
+LINUX_POST_PATCH_HOOKS += MY_LINUX_FIX_SOURCE_TARBALL
+
 
 define MY_LINUX_TARGET_FINALIZE_HOOK
 	$(BR2_EXTERNAL_M5STACK_PATH)/tools/bin/ax_gzip -9 $(BINARIES_DIR)/Image

@@ -3,6 +3,28 @@
 #
 # SPDX-License-Identifier: MIT
 
+download_dl() {
+    local dst="$1"
+    local sha="$2"
+    shift 2
+
+    if [ -f "$dst" ] && [ "$(sha256sum "$dst" | awk '{ print $1 }')" = "$sha" ]; then
+        return 0
+    fi
+    for url in "$@"; do
+        echo "Downloading $(basename "$dst") from $url"
+        rm -f "$dst.tmp"
+        if wget -q -T 60 -t 2 -O "$dst.tmp" "$url" && \
+           [ "$(sha256sum "$dst.tmp" | awk '{ print $1 }')" = "$sha" ]; then
+            mv "$dst.tmp" "$dst"
+            return 0
+        fi
+    done
+    rm -f "$dst.tmp"
+    echo "ERROR: failed to download $(basename "$dst")" >&2
+    return 1
+}
+
 
 
 clone_buildroot() {
@@ -13,6 +35,20 @@ clone_buildroot() {
     fi
         [ -d 'buildroot' ] || { echo "not found buildroot" && exit -1; }
         pushd buildroot
+        mkdir -p dl
+        # module_LLM_uboot/module_LLM_linux fetch the upstream sources
+        # themselves, but ftp.denx.de is gone and kernel.org snapshots are not
+        # reproducible any more. Pre-fetch the exact tarballs those wrappers
+        # expect (their sha256 is checked by the wrapper makefiles).
+        download_dl dl/u-boot-2020.04.tar.bz2 \
+            fe732aaf037d9cc3c0909bad8362af366ae964bbdac6913a34081ff4ad565372 \
+            https://sources.openwrt.org/u-boot-2020.04.tar.bz2 \
+            https://u-boot.osuosl.org/u-boot-2020.04.tar.bz2 \
+            https://mirror.cyberbits.eu/u-boot/u-boot-2020.04.tar.bz2 || exit 1
+        download_dl dl/linux-4.19.125.tar.gz \
+            cfecceea9120449cfa45c1db36fd1e245a3496c65b77f30b3544c0dc46a310fb \
+            https://cdn.kernel.org/pub/linux/kernel/v4.x/linux-4.19.125.tar.gz \
+            https://mirrors.edge.kernel.org/pub/linux/kernel/v4.x/linux-4.19.125.tar.gz || exit 1
         hostname=$(hostname)
         if [ "$hostname" = "nihao-z690" ]; then
             [ -f 'dl.7z' ] || wget https://m5stack.oss-cn-shenzhen.aliyuncs.com/resource/linux/llm/dl.7z
@@ -42,4 +78,3 @@ for item in "${fun_lists[@]}"; do
     [ "$ret" == "0" ] || exit $ret
 done
 popd
-
